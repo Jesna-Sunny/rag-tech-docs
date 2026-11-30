@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Technical Docs Assistant</title>
+<style>
+  :root { --ink:#1b2430; --muted:#5b6675; --line:#dde2e8; --accent:#0b5cad; --bg:#f6f8fa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:860px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:16px; }
+  label { font-weight:600; font-size:13px; display:block; margin-bottom:6px; }
+  textarea { width:100%; min-height:80px; padding:10px; border:1px solid var(--line); border-radius:8px; font:inherit; resize:vertical; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 16px; font:inherit; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+  .muted { color:var(--muted); font-size:13px; }
+  #answer { white-space:pre-wrap; }
+  .cite { border-top:1px solid var(--line); padding:10px 0; font-size:13px; }
+  .cite b { color:var(--accent); }
+  .cite p { margin:4px 0 0; color:var(--muted); }
+  .pill { display:inline-block; background:#eef3f9; border-radius:999px; padding:2px 10px; margin:2px 4px 2px 0; font-size:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Technical Docs Assistant</h1>
+  <p class="sub">Upload technical PDFs, ask questions, and get answers with page-level sources.</p>
+
+  <section class="card">
+    <label for="file">Add a PDF</label>
+    <div class="row">
+      <input id="file" type="file" accept="application/pdf">
+      <button id="upload">Upload</button>
+      <span id="uploadStatus" class="muted"></span>
+    </div>
+    <div id="docs" class="row"></div>
+  </section>
+
+  <section class="card">
+    <label for="q">Question</label>
+    <textarea id="q" placeholder="e.g. What is the maximum operating temperature?"></textarea>
+    <div class="row">
+      <button id="ask">Ask</button>
+      <span id="meta" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="card" id="result" hidden>
+    <div id="answer"></div>
+    <div id="cites" style="margin-top:12px"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function loadDocs() {
+  const r = await fetch("/documents");
+  const { documents } = await r.json();
+  $("docs").innerHTML = documents.length
+    ? documents.map((d) => `<span class="pill">${esc(d)}</span>`).join("")
+    : '<span class="muted">No documents yet.</span>';
+}
+
+$("upload").onclick = async () => {
+  const f = $("file").files[0];
+  if (!f) return;
+  $("upload").disabled = true; $("uploadStatus").textContent = "Indexing…";
+  const fd = new FormData(); fd.append("file", f);
+  const r = await fetch("/documents", { method: "POST", body: fd });
+  const body = await r.json();
+  $("uploadStatus").textContent = r.ok ? `${body.pages} pages, ${body.chunks} chunks indexed` : body.detail;
+  $("upload").disabled = false; loadDocs();
+};
+
+$("ask").onclick = async () => {
+  const question = $("q").value.trim();
+  if (question.length < 3) return;
+  $("ask").disabled = true; $("meta").textContent = "Thinking…";
+  const r = await fetch("/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }) });
+  const a = await r.json();
+  $("ask").disabled = false;
+  if (!r.ok) { $("meta").textContent = JSON.stringify(a.detail); return; }
+  $("meta").textContent = `${a.model} · ${a.latency_ms} ms · ${a.prompt_tokens + a.completion_tokens} tokens`;
+  $("answer").textContent = a.answer;
+  $("cites").innerHTML = a.citations.map((c) =>
+    `<div class="cite"><b>[${c.n}]</b> ${esc(c.source)}, page ${c.page} <span class="muted">(score ${c.score})</span><p>${esc(c.excerpt)}…</p></div>`
+  ).join("");
+  $("result").hidden = false;
+};
+
+loadDocs();
+</script>
+</body>
+</html>
